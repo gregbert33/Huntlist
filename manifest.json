@@ -1,0 +1,12 @@
+{
+  "name": "Hunt List",
+  "short_name": "Hunt List",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#E9EDF0",
+  "theme_color": "#123A6B",
+  "icons": [
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}
