@@ -154,7 +154,7 @@
   <div class="band">
     <span class="num">01</span>
     <h2>My hunt list</h2>
-    <span class="sub">15 platforms each</span>
+    <span class="sub"><span id="cnt1"></span> platforms each</span>
   </div>
 
   <section class="card">
@@ -166,7 +166,7 @@
   <div class="band">
     <span class="num">02</span>
     <h2>Search anything</h2>
-    <span class="sub">same 15 platforms</span>
+    <span class="sub">same <span id="cnt2"></span> platforms</span>
   </div>
 
   <section class="card">
@@ -182,7 +182,7 @@
       <button class="size-chip" onclick="appendSize('shoesUK')">+ Shoes UK</button>
     </div>
 
-    <button class="go" onclick="showAdhoc()">Show all 15 platforms</button>
+    <button class="go" onclick="showAdhoc()" id="showall">Show all platforms</button>
     <button class="secondary" onclick="saveSearch()">Save to hunt list</button>
 
     <div class="panel" id="adhoc"></div>
@@ -274,17 +274,14 @@ const enc = encodeURIComponent;
 const SITES = [
   { n:'Vinted UK',  r:'uk', u:q=>'https://www.vinted.co.uk/catalog?search_text='+enc(q)+'&order=newest_first' },
   { n:'Marrkt',     r:'uk', u:q=>'https://marrkt.com/search?q='+enc(q)+'&sort_by=created-descending' },
-  { n:'Vestiaire',  r:'uk', u:q=>'https://www.vestiairecollective.com/search/?q='+enc(q)+'&sortBy=recency' },
   { n:'Etsy UK',    r:'uk', u:q=>'https://www.etsy.com/uk/search?q='+enc(q)+'&order=date_desc' },
   { n:'Depop',      r:'uk', u:q=>'https://www.depop.com/search/?q='+enc(q)+'&sort=newlyListed' },
   { n:'Grailed',    r:'us', u:q=>'https://www.grailed.com/shop?query='+enc(q) },
   { n:'Poshmark',   r:'us', u:q=>'https://poshmark.com/search?query='+enc(q)+'&sort_by=added_desc' },
-  { n:'Mercari',    r:'us', u:q=>'https://www.mercari.com/search/?keyword='+enc(q)+'&sortBy=2' },
-  { n:'ThredUp',    r:'us', u:q=>'https://www.thredup.com/products?text='+enc(q)+'&sort=newest' },
   { n:'Etsy US',    r:'us', u:q=>'https://www.etsy.com/search?q='+enc(q)+'&ship_to=US&order=date_desc' },
-  { n:'Gumtree AU', r:'au', u:q=>'https://www.gumtree.com.au/s-clothing-jewellery/k0c18354?ad=offering&keywords='+enc(q) },
   { n:'Etsy AU',    r:'au', u:q=>'https://www.etsy.com/au/search?q='+enc(q)+'&order=date_desc' }
 ];
+const TOTAL_TABS = MARKETS.length + SITES.length;
 
 function buildEbayUrl(mk, q){
   const p = new URLSearchParams();
@@ -334,10 +331,10 @@ function fillPanel(panel, q){
 
   const all = document.createElement('button');
   all.className = 'openall';
-  all.textContent = 'Try opening all 15 at once';
+  all.textContent = 'Try opening all ' + TOTAL_TABS + ' at once';
   all.onclick = ()=>{
     allTargets(q).forEach(t => window.open(t.url, '_blank', 'noopener,noreferrer'));
-    setStatus('Asked for 15 tabs. Safari usually blocks most — tap links individually instead.');
+    setStatus('Asked for ' + TOTAL_TABS + ' tabs. Safari usually blocks most — tap links individually instead.');
   };
   panel.appendChild(all);
 }
@@ -673,6 +670,10 @@ function showWarning(){
     saved = SEEDS.map(q => ({ id: Date.now()+n++, name:q, q:q }));
     await persist();
   }
+
+  document.getElementById('cnt1').textContent = TOTAL_TABS;
+  document.getElementById('cnt2').textContent = TOTAL_TABS;
+  document.getElementById('showall').textContent = 'Show all ' + TOTAL_TABS + ' platforms';
 
   renderDiscovery();
   render();
