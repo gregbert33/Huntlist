@@ -101,6 +101,11 @@
   .links a .dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;}
   .links a .dot.uk{background:var(--uk);} .links a .dot.us{background:var(--us);}
   .links a .dot.au{background:var(--au);}
+  .links a .dot.ww{background:linear-gradient(135deg,var(--uk) 0 33%,var(--us) 33% 66%,var(--au) 66% 100%);}
+  .links a .meta{display:flex;flex-direction:column;gap:1px;min-width:0;}
+  .links a .meta .pname{line-height:1.15;}
+  .links a .meta .ship{font-family:'IBM Plex Mono',monospace;font-size:10px;
+    font-weight:500;color:var(--muted);letter-spacing:.01em;white-space:nowrap;}
   .links a .arrow{margin-left:auto;color:var(--muted);font-size:13px;}
   .links a.ebay{background:#EEF2F7;border-color:#C6D4EC;}
 
@@ -264,29 +269,48 @@ let saved = [];
 let sizes = { jacket:'46R', trousers:'38', knit:'(xl,xxl)', shoes:'(10,10.5,11)', shoesUK:'(9,9.5,10)' };
 
 /* ---------- platforms ---------- */
-const MARKETS = ['uk','us','au'];
-const EBAY = {
-  uk: { host:'https://www.ebay.co.uk/sch/i.html', label:'eBay UK' },
-  us: { host:'https://www.ebay.com/sch/i.html',   label:'eBay US' },
-  au: { host:'https://www.ebay.com.au/sch/i.html',label:'eBay AU' }
-};
+/*
+  eBay in three passes, chosen so they overlap as little as possible:
+
+    AU / worldwide  — everything that will post to Australia, priced in AUD.
+                      This is the buy-it-today view.
+    UK / UK-located — LH_PrefLoc=1 restricts to stock physically in Britain,
+    US / US-located   including sellers who post domestically only. Those are
+                      invisible to the AU search, so this is the extra reach;
+                      a forwarder is needed for anything found here.
+
+  UK and US items that DO post to Australia will show up twice — once in the
+  worldwide pass and once in their home pass. There is no eBay filter for
+  "domestic-only sellers", so the ship-from label on each link is the way to
+  tell which is which.
+*/
+const EBAY = [
+  { host:'https://www.ebay.com.au/sch/i.html', label:'eBay AU', r:'ww', loc:'2',
+    ships:'Worldwide · posts to AU' },
+  { host:'https://www.ebay.co.uk/sch/i.html',  label:'eBay UK', r:'uk', loc:'1',
+    ships:'In UK · may not post to AU' },
+  { host:'https://www.ebay.com/sch/i.html',    label:'eBay US', r:'us', loc:'1',
+    ships:'In US · may not post to AU' }
+];
 const enc = encodeURIComponent;
 const SITES = [
-  { n:'Vinted UK',  r:'uk', u:q=>'https://www.vinted.co.uk/catalog?search_text='+enc(q)+'&order=newest_first' },
-  { n:'Marrkt',     r:'uk', u:q=>'https://marrkt.com/search?q='+enc(q)+'&sort_by=created-descending' },
-  { n:'Etsy UK',    r:'uk', u:q=>'https://www.etsy.com/uk/search?q='+enc(q)+'&order=date_desc' },
-  { n:'Depop',      r:'uk', u:q=>'https://www.depop.com/search/?q='+enc(q)+'&sort=newlyListed' },
-  { n:'Grailed',    r:'us', u:q=>'https://www.grailed.com/shop?query='+enc(q) },
-  { n:'Poshmark',   r:'us', u:q=>'https://poshmark.com/search?query='+enc(q)+'&sort_by=added_desc' },
-  { n:'Etsy US',    r:'us', u:q=>'https://www.etsy.com/search?q='+enc(q)+'&ship_to=US&order=date_desc' },
-  { n:'Etsy AU',    r:'au', u:q=>'https://www.etsy.com/au/search?q='+enc(q)+'&order=date_desc' }
+  { n:'Vinted UK',  r:'uk', s:'Ships from UK',        u:q=>'https://www.vinted.co.uk/catalog?search_text='+enc(q)+'&order=newest_first' },
+  { n:'Marrkt',     r:'uk', s:'Ships from UK',        u:q=>'https://marrkt.com/search?q='+enc(q)+'&sort_by=created-descending' },
+  { n:'Etsy UK',    r:'uk', s:'Ships from UK',        u:q=>'https://www.etsy.com/uk/search?q='+enc(q)+'&order=date_desc' },
+  { n:'Depop',      r:'uk', s:'Mostly UK sellers',    u:q=>'https://www.depop.com/search/?q='+enc(q)+'&sort=newlyListed' },
+  { n:'Grailed',    r:'us', s:'Mostly US sellers',    u:q=>'https://www.grailed.com/shop?query='+enc(q) },
+  { n:'Poshmark',   r:'us', s:'Ships from US',        u:q=>'https://poshmark.com/search?query='+enc(q)+'&sort_by=added_desc' },
+  { n:'Etsy US',    r:'us', s:'Ships from US',        u:q=>'https://www.etsy.com/search?q='+enc(q)+'&ship_to=US&order=date_desc' },
+  { n:'Etsy AU',    r:'au', s:'Ships from AU',        u:q=>'https://www.etsy.com/au/search?q='+enc(q)+'&order=date_desc' }
 ];
-const TOTAL_TABS = MARKETS.length + SITES.length;
+const TOTAL_TABS = EBAY.length + SITES.length;
 
-function buildEbayUrl(mk, q){
+function buildEbayUrl(e, q){
   const p = new URLSearchParams();
-  p.set('_from','R40'); p.set('_nkw', q); p.set('_sacat','0'); p.set('rt','nc'); p.set('_sop','10');
-  return EBAY[mk].host + '?' + p.toString();
+  p.set('_from','R40'); p.set('_nkw', q); p.set('_sacat','0'); p.set('rt','nc');
+  p.set('_sop','10');            // newly listed first
+  p.set('LH_PrefLoc', e.loc);    // 1 = located in this country, 2 = worldwide
+  return e.host + '?' + p.toString();
 }
 /*
   Non-eBay sites match every word loosely, so a size token is noise rather than a
@@ -302,8 +326,8 @@ function plainQuery(q){
 }
 function allTargets(q){
   const plain = plainQuery(q);
-  const out = MARKETS.map(mk => ({ name: EBAY[mk].label, r: mk, ebay: true, url: buildEbayUrl(mk, q) }));
-  SITES.forEach(s => out.push({ name: s.n, r: s.r, ebay: false, url: s.u(plain) }));
+  const out = EBAY.map(e => ({ name: e.label, r: e.r, ships: e.ships, ebay: true, url: buildEbayUrl(e, q) }));
+  SITES.forEach(s => out.push({ name: s.n, r: s.r, ships: s.s, ebay: false, url: s.u(plain) }));
   return out;
 }
 
@@ -315,16 +339,24 @@ function fillPanel(panel, q){
   note.textContent = 'eBay: "' + q + '"  ·  other sites: "' + plainQuery(q) + '"';
   panel.appendChild(note);
 
+  const scope = document.createElement('div');
+  scope.className = 'panel-note';
+  scope.textContent = 'eBay AU = anything that posts here. eBay UK / US = stock in those countries, forwarder may be needed.';
+  panel.appendChild(scope);
+
   const grid = document.createElement('div');
   grid.className = 'links';
   for (const t of allTargets(q)){
     const a = document.createElement('a');
     a.href = t.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
     const dot = document.createElement('span'); dot.className = 'dot ' + t.r;
-    const nm = document.createElement('span'); nm.textContent = t.name;
+    const meta = document.createElement('span'); meta.className = 'meta';
+    const nm = document.createElement('span'); nm.className = 'pname'; nm.textContent = t.name;
+    const sh = document.createElement('span'); sh.className = 'ship'; sh.textContent = t.ships;
+    meta.appendChild(nm); meta.appendChild(sh);
     const ar = document.createElement('span'); ar.className = 'arrow'; ar.textContent = '↗';
     if (t.ebay) a.className = 'ebay';
-    a.appendChild(dot); a.appendChild(nm); a.appendChild(ar);
+    a.appendChild(dot); a.appendChild(meta); a.appendChild(ar);
     grid.appendChild(a);
   }
   panel.appendChild(grid);
