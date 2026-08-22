@@ -47,9 +47,9 @@
 
   label{display:block;font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:.08em;
     text-transform:uppercase;color:var(--muted);margin-bottom:6px;}
-  input[type=text]{width:100%;font-family:'Archivo',sans-serif;font-size:16px;
+  input[type=text],input[type=password]{width:100%;font-family:'Archivo',sans-serif;font-size:16px;
     padding:14px;border:1.5px solid var(--line);border-radius:9px;
-    background:#FCFDFE;color:var(--ink);}
+    background:#FCFDFE;color:var(--ink);margin-bottom:10px;}
   input:focus{outline:2px solid var(--ink);outline-offset:1px;}
 
   button{font-family:'Archivo',sans-serif;font-weight:700;border:none;border-radius:9px;
@@ -135,6 +135,11 @@
 
   .hint{font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--muted);
     margin-top:12px;line-height:1.6;}
+  .hint a{color:var(--go);}
+  .sync-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;
+    background:var(--muted);}
+  .sync-dot.on{background:var(--au);}
+  .sync-head{display:flex;align-items:center;font-size:13px;font-weight:700;margin-bottom:2px;}
   .status{font-family:'IBM Plex Mono',monospace;font-size:11.5px;color:var(--ink);
     margin-top:10px;min-height:16px;}
   .warn{font-family:'IBM Plex Mono',monospace;font-size:11px;line-height:1.6;
@@ -229,6 +234,32 @@
     <button class="secondary" onclick="importSearches()">Restore from pasted text</button>
     <textarea id="backup" placeholder="Your searches appear here — copy them somewhere safe. To restore, paste them back and tap Restore."></textarea>
     <div class="hint">Safari can clear local storage without warning. Copy this text into a note now and again so a wipe costs you nothing.</div>
+  </section>
+
+  <section class="card">
+    <h3>Sync across devices</h3>
+    <div class="sync-head"><span class="sync-dot" id="sync-dot"></span><span id="sync-label">Not connected</span></div>
+
+    <div id="sync-token-row">
+      <label for="gh-token">GitHub personal access token</label>
+      <input type="password" id="gh-token" placeholder="ghp_..."
+             autocapitalize="none" autocorrect="off" spellcheck="false">
+      <button class="secondary" onclick="connectSync()">Connect this device</button>
+      <div class="hint">
+        Create a token scoped to <b>gist</b> only — nothing else — then paste it here once per device.
+        <a href="https://github.com/settings/tokens/new?scopes=gist&amp;description=Hunt%20List%20sync" target="_blank" rel="noopener noreferrer">Get a token on GitHub →</a><br>
+        The token stays in this browser's storage and is used only to talk to api.github.com. Your searches
+        are kept in a private gist on your own GitHub account — connect the same token on another device to sync it.
+      </div>
+    </div>
+
+    <div id="sync-connected-row" style="display:none;">
+      <div class="hint">Connected. Saving, editing, deleting or restoring searches updates your private gist automatically, and this device pulls the latest list each time it opens.</div>
+      <button class="secondary" onclick="syncPush()">Sync now</button>
+      <button class="secondary" onclick="disconnectSync()">Disconnect this device</button>
+    </div>
+
+    <div class="status" id="sync-status"></div>
   </section>
 </div>
 <script>
@@ -401,8 +432,135 @@ function appendSize(key){
   qEl.focus();
 }
 
+/* ------------------------------------------------------------------
+   Cross-device sync: a private GitHub gist on Greg's own account acts
+   as the shared store. The gist's file content is always the whole
+   `saved` array — last write wins, no merge logic. A device "connects"
+   by pasting a GitHub token (scope: gist); the first connected device
+   creates the gist, later devices with the same token find it by its
+   marker filename and pull it down.
+------------------------------------------------------------------- */
+const GH_TOKEN_KEY = 'huntlist-gh-token';
+const GH_GIST_ID_KEY = 'huntlist-gh-gistid';
+const GIST_FILENAME = 'huntlist-searches.json';
+const GIST_DESC = 'Hunt List sync data — do not delete (used by the Hunt List app)';
+let ghToken = null, ghGistId = null;
+
+function loadSyncCreds(){
+  try{ ghToken = localStorage.getItem(GH_TOKEN_KEY) || null; }catch(e){ ghToken = null; }
+  try{ ghGistId = localStorage.getItem(GH_GIST_ID_KEY) || null; }catch(e){ ghGistId = null; }
+}
+function saveSyncCreds(){
+  try{
+    if (ghToken) localStorage.setItem(GH_TOKEN_KEY, ghToken); else localStorage.removeItem(GH_TOKEN_KEY);
+    if (ghGistId) localStorage.setItem(GH_GIST_ID_KEY, ghGistId); else localStorage.removeItem(GH_GIST_ID_KEY);
+  }catch(e){}
+}
+async function ghFetch(path, opts){
+  opts = opts || {};
+  const res = await fetch('https://api.github.com' + path, Object.assign({
+    headers: Object.assign({
+      'Authorization': 'Bearer ' + ghToken,
+      'Accept': 'application/vnd.github+json'
+    }, opts.headers || {})
+  }, opts));
+  if (!res.ok){
+    let msg = res.status === 401 ? 'token rejected' : res.status === 403 ? 'forbidden or rate-limited' : ('HTTP ' + res.status);
+    throw new Error(msg);
+  }
+  return res.status === 204 ? null : res.json();
+}
+async function findExistingGist(){
+  for (let page = 1; page <= 3; page++){
+    const list = await ghFetch('/gists?per_page=100&page=' + page);
+    if (!Array.isArray(list) || !list.length) break;
+    const hit = list.find(g => g.files && g.files[GIST_FILENAME]);
+    if (hit) return hit.id;
+    if (list.length < 100) break;
+  }
+  return null;
+}
+async function createGist(){
+  const g = await ghFetch('/gists', {
+    method: 'POST',
+    body: JSON.stringify({
+      description: GIST_DESC, public: false,
+      files: { [GIST_FILENAME]: { content: JSON.stringify(saved, null, 2) } }
+    })
+  });
+  return g.id;
+}
+async function pullFromGist(){
+  const g = await ghFetch('/gists/' + ghGistId);
+  const file = g.files && g.files[GIST_FILENAME];
+  if (!file) throw new Error('sync file missing from gist');
+  let content = file.content;
+  if (file.truncated){ content = await (await fetch(file.raw_url)).text(); }
+  const parsed = JSON.parse(content || '[]');
+  return Array.isArray(parsed) ? parsed : [];
+}
+async function pushToGist(){
+  if (!ghToken || !ghGistId) return;
+  await ghFetch('/gists/' + ghGistId, {
+    method: 'PATCH',
+    body: JSON.stringify({ files: { [GIST_FILENAME]: { content: JSON.stringify(saved, null, 2) } } })
+  });
+}
+function setSyncStatus(msg, isError){
+  const el = document.getElementById('sync-status');
+  if (!el) return;
+  el.textContent = msg;
+  el.style.color = isError ? '#B0362E' : '';
+}
+function updateSyncUI(connected){
+  const tokenRow = document.getElementById('sync-token-row');
+  const connectedRow = document.getElementById('sync-connected-row');
+  const dot = document.getElementById('sync-dot');
+  const label = document.getElementById('sync-label');
+  if (tokenRow) tokenRow.style.display = connected ? 'none' : 'block';
+  if (connectedRow) connectedRow.style.display = connected ? 'block' : 'none';
+  if (dot) dot.classList.toggle('on', connected);
+  if (label) label.textContent = connected ? 'Connected' : 'Not connected';
+}
+async function connectSync(){
+  const input = document.getElementById('gh-token');
+  const tokenVal = input ? input.value.trim() : '';
+  if (!tokenVal){ setSyncStatus('Paste a token first.', true); return; }
+  ghToken = tokenVal;
+  setSyncStatus('Connecting…');
+  try{
+    ghGistId = await findExistingGist();
+    if (!ghGistId) ghGistId = await createGist();
+    saveSyncCreds();
+    const remote = await pullFromGist();
+    if (remote.length){ saved = remote; await storeSet(KEY, JSON.stringify(saved)); }
+    else if (saved.length){ await pushToGist(); }
+    render();
+    updateSyncUI(true);
+    setSyncStatus('Connected — synced just now.');
+  }catch(err){
+    ghToken = null; ghGistId = null; saveSyncCreds();
+    updateSyncUI(false);
+    setSyncStatus('Could not connect: ' + err.message, true);
+  }
+}
+function disconnectSync(){
+  ghToken = null; ghGistId = null;
+  saveSyncCreds();
+  updateSyncUI(false);
+  setSyncStatus('Disconnected — searches stay on this device only from now on.');
+}
+async function syncPush(){
+  if (!ghToken || !ghGistId) return;
+  try{ await pushToGist(); setSyncStatus('Synced.'); }
+  catch(err){ setSyncStatus('Sync failed: ' + err.message, true); }
+}
+
 /* ---------- saved searches ---------- */
-async function persist(){ await storeSet(KEY, JSON.stringify(saved)); }
+async function persist(){
+  await storeSet(KEY, JSON.stringify(saved));
+  syncPush(); // fire-and-forget: never block the UI on a network call
+}
 
 async function saveSearch(){
   const q = document.getElementById('q').value.trim();
@@ -693,9 +851,25 @@ function showWarning(){
 (async function init(){
   detectStorage();
   await loadSizes();
+  loadSyncCreds();
 
   const v = await storeGet(KEY);
   if (v){ try{ saved = JSON.parse(v); }catch(e){ saved = []; } }
+
+  if (ghToken && ghGistId){
+    try{
+      const remote = await pullFromGist();
+      saved = remote;
+      await storeSet(KEY, JSON.stringify(saved));
+      updateSyncUI(true);
+      setSyncStatus('Synced from GitHub.');
+    }catch(err){
+      updateSyncUI(true);
+      setSyncStatus('Could not reach GitHub — showing this device’s last saved list.', true);
+    }
+  } else {
+    updateSyncUI(false);
+  }
 
   if (!saved.length){
     let n = 0;
