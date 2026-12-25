@@ -83,6 +83,9 @@
 
   .edit-box{padding:12px 0 14px;}
   .edit-box input{margin-bottom:10px;}
+  .edit-cap{display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:13px;color:var(--muted);}
+  .edit-cap input{margin:0;width:110px;}
+  .hunt-cap{font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--muted);white-space:nowrap;margin-left:6px;}
   .edit-btns{display:flex;gap:8px;}
   .edit-save{flex:1;background:var(--go);color:#fff;font-size:15px;padding:13px;}
   .edit-cancel{flex:1;background:transparent;color:var(--ink);border:1.5px solid var(--line);
@@ -577,7 +580,12 @@ async function removeSearch(id){
   await persist(); render();
 }
 
-async function updateSearch(id, newQ){
+/* Max price in AUD for the daily email. Blank or 0 means no cap. */
+function parseCap(v){
+  const n = parseFloat(String(v == null ? '' : v).replace(/[^0-9.]/g, ''));
+  return n > 0 ? Math.round(n) : null;
+}
+async function updateSearch(id, newQ, newCap){
   newQ = newQ.trim();
   if (!newQ){ setStatus('A search needs some keywords.'); return false; }
   const clash = saved.some(x => x.id !== id && x.q.toLowerCase() === newQ.toLowerCase());
@@ -585,6 +593,9 @@ async function updateSearch(id, newQ){
   const s = saved.find(x => x.id === id);
   if (!s) return false;
   s.q = newQ; s.name = newQ;
+  if (newCap === undefined){ /* leave the cap as it is */ }
+  else if (newCap === null) delete s.max;
+  else s.max = newCap;
   await persist(); render();
   setStatus('Updated.');
   return true;
@@ -603,17 +614,25 @@ function editRow(li, s){
   const btns = document.createElement('div'); btns.className = 'edit-btns';
   const save = document.createElement('button'); save.className = 'edit-save';
   save.textContent = 'Save';
-  save.onclick = async ()=>{ if (!(await updateSearch(s.id, input.value))) input.focus(); };
+  save.onclick = async ()=>{ if (!(await updateSearch(s.id, input.value, parseCap(cap.value)))) input.focus(); };
   const cancel = document.createElement('button'); cancel.className = 'edit-cancel';
   cancel.textContent = 'Cancel'; cancel.onclick = ()=>render();
 
-  input.addEventListener('keydown', e=>{
+  const capRow = document.createElement('label'); capRow.className = 'edit-cap';
+  capRow.appendChild(document.createTextNode('Max price A$'));
+  const cap = document.createElement('input');
+  cap.type = 'text'; cap.inputMode = 'numeric'; cap.placeholder = 'no cap';
+  cap.value = parseCap(s.max) || '';
+  capRow.appendChild(cap);
+  capRow.appendChild(document.createTextNode('blank = no cap'));
+
+  [input, cap].forEach(el => el.addEventListener('keydown', e=>{
     if (e.key === 'Enter') save.onclick();
     if (e.key === 'Escape') render();
-  });
+  }));
 
   btns.appendChild(save); btns.appendChild(cancel);
-  box.appendChild(input); box.appendChild(btns);
+  box.appendChild(input); box.appendChild(capRow); box.appendChild(btns);
 
   const tip = document.createElement('div'); tip.className = 'panel-note';
   tip.textContent = '(xl,xxl) searches both sizes on eBay · -word excludes it · sizes are stripped for other sites';
@@ -636,6 +655,11 @@ function render(){
     const caret = document.createElement('span'); caret.className = 'caret'; caret.textContent = '▶';
     const nm = document.createElement('span'); nm.className = 'hunt-name'; nm.textContent = s.name;
     open.appendChild(caret); open.appendChild(nm);
+    if (parseCap(s.max)){
+      const cp = document.createElement('span'); cp.className = 'hunt-cap';
+      cp.textContent = 'up to A$' + parseCap(s.max);
+      open.appendChild(cp);
+    }
 
     const edit = document.createElement('button'); edit.className = 'hunt-edit';
     edit.textContent = 'Edit'; edit.onclick = ()=>editRow(li, s);
